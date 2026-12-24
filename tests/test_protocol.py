@@ -204,6 +204,7 @@ class TestStorage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             store = StateStore(Path(td))
             s1 = AppState()
+            self.assertFalse(s1.settings["auto_sync_clock"])
             s1.lighting["mode"] = 0x07
             s1.custom_rgb[1] = [11, 22, 33]
             s1.keymap_fn[2] = [0x03, 0xE9, 0x00, 0x00]

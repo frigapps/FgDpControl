@@ -56,7 +56,7 @@ DEFAULT_SETTINGS: dict = {
     "disable_alt_tab": False,
     "disable_alt_f4": False,
     "fn_switch": False,
-    "auto_sync_clock": True,
+    "auto_sync_clock": False,
     "tft_byte_swap": False,
 }
 

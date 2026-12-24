@@ -99,6 +99,7 @@ class SettingsTab(QWidget):
         self.reconnect_btn.clicked.connect(self.reconnect_requested.emit)
         self.clock_btn = QPushButton("Синхр. время")
         self.clock_btn.setIcon(make_icon("clock", "#dce3f0", 15))
+        self.clock_btn.setToolTip("Синхронизирует время и включает экран часов поверх слота 2")
         self.clock_btn.clicked.connect(self.sync_clock_requested.emit)
         r1.addWidget(self.conn_info, 1)
         r1.addWidget(self.reconnect_btn)
@@ -107,8 +108,8 @@ class SettingsTab(QWidget):
 
         self.auto_clock_row = SettingRow(
             "Автосинхронизация часов",
-            "Выставлять системное время на экране при подключении клавиатуры",
-            checked=True,
+            "Включает экран часов поверх слота 2 при подключении клавиатуры",
+            checked=False,
         )
         self.auto_clock_row.toggled.connect(lambda _v: self._on_pref_changed())
         l1.addWidget(self.auto_clock_row)
@@ -216,7 +217,7 @@ class SettingsTab(QWidget):
         kd_s = self.app_state.device("kd87a").settings
         self._loading = True
         try:
-            self.auto_clock_row.setChecked(bool(kd_s.get("auto_sync_clock", True)))
+            self.auto_clock_row.setChecked(bool(kd_s.get("auto_sync_clock", False)))
             self.win_row.setChecked(bool(s.get("disable_win", False)))
             self.alttab_row.setChecked(bool(s.get("disable_alt_tab", False)))
             self.altf4_row.setChecked(bool(s.get("disable_alt_f4", False)))

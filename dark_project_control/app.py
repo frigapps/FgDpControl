@@ -266,6 +266,7 @@ class MainWindow(FramelessMainWindow):
         self.quick_clock_btn.setIcon(make_icon("clock", "#cbd5e1", 16))
         self.quick_clock_btn.setIconSize(QSize(16, 16))
         self.quick_clock_btn.setCursor(Qt.PointingHandCursor)
+        self.quick_clock_btn.setToolTip("Синхронизирует время и включает экран часов поверх слота 2")
         self.quick_clock_btn.clicked.connect(self._sync_clock)
         sb.addWidget(self.quick_clock_btn)
 
@@ -403,7 +404,7 @@ class MainWindow(FramelessMainWindow):
         self.both_card.set_status(kd_now, np_now)
         self._update_settings_conn_text()
 
-        if kd_now and not was_kd and self.state.device("kd87a").settings.get("auto_sync_clock", True) and not self._did_auto_sync_clock:
+        if kd_now and not was_kd and self.state.device("kd87a").settings.get("auto_sync_clock", False) and not self._did_auto_sync_clock:
             self._did_auto_sync_clock = True
             self._sync_clock()
         elif not kd_now:
@@ -629,7 +630,7 @@ class MainWindow(FramelessMainWindow):
                     int(lcfg.get("speed", 3)),
                     int(lcfg.get("direction", 0)),
                 )
-                if dev.spec.has_clock:
+                if dev.spec.has_clock and bool(s.get("auto_sync_clock", False)):
                     dev.sync_clock()
 
             return self._run_on_targets(dev_ids, "Профиль применён", apply_one)
