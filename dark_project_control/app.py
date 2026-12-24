@@ -262,14 +262,6 @@ class MainWindow(FramelessMainWindow):
 
         sb.addStretch(1)
 
-        self.quick_clock_btn = QPushButton("  Синхр. время")
-        self.quick_clock_btn.setIcon(make_icon("clock", "#cbd5e1", 16))
-        self.quick_clock_btn.setIconSize(QSize(16, 16))
-        self.quick_clock_btn.setCursor(Qt.PointingHandCursor)
-        self.quick_clock_btn.setToolTip("Синхронизирует время и включает экран часов поверх слота 2")
-        self.quick_clock_btn.clicked.connect(self._sync_clock)
-        sb.addWidget(self.quick_clock_btn)
-
         shell.addWidget(sidebar)
 
         # ---- Right content area ----
@@ -357,7 +349,6 @@ class MainWindow(FramelessMainWindow):
             self.single_cards[target_id].setChecked(True)
 
         self.nav_btns[self.PAGE_TFT].setVisible(has_kd)
-        self.quick_clock_btn.setVisible(has_kd)
         if not has_kd and self.stack.currentIndex() == self.PAGE_TFT:
             self._show_page(self.PAGE_LIGHTING)
 
