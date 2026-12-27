@@ -25,6 +25,7 @@ from dark_project_control.layout_kd87a import (
     format_action_short,
 )
 from dark_project_control.protocol import (
+    KeyboardDevice,
     ack_ok,
     clock_packet,
     ctrl_packet,
@@ -37,7 +38,6 @@ from dark_project_control.protocol import (
     process_frames,
     rgb_image_to_rgb565,
     settings_packet,
-    tft_prepare_packet,
     tft_slot_packet,
 )
 from dark_project_control.storage import AppState, StateStore, get_data_dir, import_stock_darkproject_db
@@ -109,9 +109,6 @@ class TestLayoutAndPackets(unittest.TestCase):
         self.assertEqual(s1[62:64], bytes([0xAA, 0x55]))
         self.assertEqual(s2[0:2], bytes([0x5A, 2]))
         self.assertEqual(s2[62:64], bytes([0xAA, 0x55]))
-        prep = tft_prepare_packet()
-        self.assertEqual(prep[6:9], bytes([0x02, 0x07, 0x02]))
-        self.assertEqual(prep[62:64], bytes([0xAA, 0x55]))
 
     def test_keymap_bank(self):
         buf = keymap_bank({1: [0x05, 0x03, 0x00, 0x00], 94: [0x02, 0x01, 0x06, 0x00]})
@@ -357,6 +354,109 @@ class TestStorage(unittest.TestCase):
                 self.assertIn((16, 16), sizes)
                 self.assertIn((32, 32), sizes)
                 self.assertIn((256, 256), sizes)
+
+
+class TestTftProtocolSequence(unittest.TestCase):
+    class _FakeCtrlHandle:
+        def __init__(self, slot_status: int = 0x01):
+            self.sent: list[bytes] = []
+            self._last_resp = bytes(64)
+            self._slot_status = slot_status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def send_feature(self, pkt64: bytes) -> None:
+            self.sent.append(pkt64)
+            if pkt64[0] == 0x04:
+                self._last_resp = bytes([0x04, pkt64[1], 0x00, 0x01]) + bytes(60)
+            elif pkt64[0] == 0x5A:
+                self._last_resp = bytes([0x5A, pkt64[1], 0x00, self._slot_status]) + bytes(60)
+            else:
+                self._last_resp = bytes(64)
+
+        def get_feature(self) -> bytes:
+            return self._last_resp
+
+    class _FakeTftHandle:
+        def __init__(self):
+            self.flushed = False
+            self.chunks: list[bytes] = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def flush_queue(self) -> None:
+            self.flushed = True
+
+        def write_chunk(self, chunk: bytes, timeout_ms: int = 2500) -> None:
+            self.chunks.append(chunk)
+
+        def read_ack(self, length: int = 65, timeout_ms: int = 1000) -> bytes:
+            return bytes([0x01, 0x5A, 0x02]) + bytes(length - 3)
+
+    def test_select_tft_slot_persists_without_wiping_settings(self):
+        dev = KeyboardDevice()
+        ctrl = self._FakeCtrlHandle()
+        info = {"ctrl_path": "fake_ctrl", "tft_path": "fake_tft"}
+        with (
+            mock.patch.object(KeyboardDevice, "detect", return_value=info),
+            mock.patch("dark_project_control.protocol.HidHandle.open_control", return_value=ctrl),
+            mock.patch("dark_project_control.protocol.time.sleep"),
+        ):
+            dev.select_tft_slot(2)
+
+        tags = [p[1] if p[0] == 0x04 else p[0] for p in ctrl.sent]
+        self.assertEqual(tags, [0x18, 0x28, 0x5A, 0x02, 0xF0])
+        self.assertNotIn(0x17, tags)
+        slot_pkt = next(p for p in ctrl.sent if p[0] == 0x5A)
+        self.assertEqual(slot_pkt[1], 2)
+
+    def test_upload_tft_persists_slot2_via_finish(self):
+        dev = KeyboardDevice()
+        ctrl = self._FakeCtrlHandle()
+        tft = self._FakeTftHandle()
+        payload = b"\xAB" * (TFT_CHUNK_SIZE * 2)
+        info = {"ctrl_path": "fake_ctrl", "tft_path": "fake_tft"}
+        with (
+            mock.patch.object(KeyboardDevice, "detect", return_value=info),
+            mock.patch("dark_project_control.protocol.HidHandle.open_control", return_value=ctrl),
+            mock.patch("dark_project_control.protocol.HidHandle.open_tft", return_value=tft),
+            mock.patch("dark_project_control.protocol.time.sleep"),
+        ):
+            dev.upload_tft(payload, slot=2)
+
+        tags = [p[1] if p[0] == 0x04 else p[0] for p in ctrl.sent]
+        self.assertEqual(tags, [0x18, 0x28, 0x5A, 0x02, 0x18, 0x72, 0x02, 0xF0])
+        self.assertNotIn(0x17, tags)
+        self.assertTrue(tft.flushed)
+        self.assertEqual(len(tft.chunks), 2)
+        self.assertEqual(b"".join(tft.chunks), payload)
+
+    def test_upload_tft_aborts_before_0x72_if_slot_rejected(self):
+        dev = KeyboardDevice()
+        ctrl = self._FakeCtrlHandle(slot_status=0xFF)
+        tft = self._FakeTftHandle()
+        payload = b"\xCD" * TFT_CHUNK_SIZE
+        info = {"ctrl_path": "fake_ctrl", "tft_path": "fake_tft"}
+        with (
+            mock.patch.object(KeyboardDevice, "detect", return_value=info),
+            mock.patch("dark_project_control.protocol.HidHandle.open_control", return_value=ctrl),
+            mock.patch("dark_project_control.protocol.HidHandle.open_tft", return_value=tft),
+            mock.patch("dark_project_control.protocol.time.sleep"),
+        ):
+            with self.assertRaises(RuntimeError):
+                dev.upload_tft(payload, slot=2)
+
+        tags = [p[1] if p[0] == 0x04 else p[0] for p in ctrl.sent]
+        self.assertNotIn(0x72, tags)
+        self.assertEqual(tft.chunks, [])
 
 
 if __name__ == "__main__":

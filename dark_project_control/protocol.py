@@ -136,16 +136,6 @@ def tft_slot_packet(slot: int) -> bytes:
     return bytes(p)
 
 
-def tft_prepare_packet() -> bytes:
-    p = bytearray(PACKET_LEN)
-    p[6] = 0x02
-    p[7] = 0x07
-    p[8] = 0x02
-    p[62] = 0xAA
-    p[63] = 0x55
-    return bytes(p)
-
-
 def keymap_bank(actions_144: list[tuple[int, int, int, int]] | dict[int, list[int]]) -> bytes:
     buf = bytearray(PACKET_LEN * 9)
     if isinstance(actions_144, dict):
@@ -495,7 +485,10 @@ class KeyboardDevice:
 
     def _finish(self, h: HidHandle, flag: int) -> None:
         try:
-            self._exchange(h, ctrl_packet(CMD_FINISH, 0, flag))
+            resp = self._exchange(h, ctrl_packet(CMD_FINISH, 0, flag))
+            if not ack_ok(resp, CMD_FINISH):
+                status = f"статус 0x{resp[3]:02X}" if len(resp) >= 4 else "пустой ответ"
+                self._log(f"FINISH предупреждение: {status}")
         except Exception as exc:
             self._log(f"FINISH предупреждение: {exc}")
 
@@ -649,24 +642,24 @@ class KeyboardDevice:
         return parse_custom_rgb_blocks(blocks)
 
     def _prepare_tft_slot(self, ctrl: HidHandle, slot: int) -> None:
-        # Pre-transaction 1 (DeviceDriver.exe 0x423690): select/activate TFT slot via 04 28.
+        # Select/activate TFT slot via 04 28 + 5A <slot>.
+        # Firmware 0x4D5C resolves flash address from RAM set here (never byte[2] of 04 72);
+        # omitting or failing this causes 04 72 to overwrite SPI flash 0x00000000 (Home Screen).
+        # Pre-transaction 04 17 is omitted: firmware 0x4728 only writes key-lock/sleep settings
+        # to 0x9000 and silently clears user key-lock flags.
         self._start_session(ctrl, 0)
         r1 = self._exchange(ctrl, ctrl_packet(CMD_CLOCK, 0, 1))
         self._log(f"TFT pre1 (04 28): {r1[:8].hex(' ')}")
         if not ack_ok(r1, CMD_CLOCK):
             raise RuntimeError(f"Выбор слота экрана (0x28) отклонён (статус 0x{r1[3]:02X})")
-        self._exchange(ctrl, tft_slot_packet(slot))
-        time.sleep(0.080)
-        self._commit(ctrl)
-
-        # Pre-transaction 2 (DeviceDriver.exe 0x423776): prepare TFT display mode via 04 17.
-        self._start_session(ctrl, 0)
-        r2 = self._exchange(ctrl, ctrl_packet(CMD_SETTINGS, 0, 1))
-        self._log(f"TFT pre2 (04 17): {r2[:8].hex(' ')}")
-        if not ack_ok(r2, CMD_SETTINGS):
-            raise RuntimeError(f"Подготовка экрана (0x17) отклонена (статус 0x{r2[3]:02X})")
-        self._exchange(ctrl, tft_prepare_packet())
-        time.sleep(0.080)
+        # Wait for MCU main loop to finish any active TFT SPI draw and enter state 6.
+        time.sleep(0.060)
+        r_slot = self._exchange(ctrl, tft_slot_packet(slot))
+        self._log(f"TFT slot (5A {slot:02X}): {r_slot[:8].hex(' ')}")
+        if len(r_slot) >= 4 and r_slot[3] == 0xFF:
+            raise RuntimeError(f"Слот экрана {slot} отклонён (статус 0xFF)")
+        # Firmware 0x43D8 runs 0x10C34 (50 ms delay + SPI draw) before transitioning to state 3.
+        time.sleep(0.120)
         self._commit(ctrl)
 
     def select_tft_slot(self, slot: int) -> None:
@@ -679,6 +672,8 @@ class KeyboardDevice:
             info = self._require_device()
             with HidHandle.open_control(info["ctrl_path"]) as ctrl:
                 self._prepare_tft_slot(ctrl, slot)
+                time.sleep(0.060)
+                self._finish(ctrl, 0)
 
     def upload_tft(
         self,
@@ -704,6 +699,7 @@ class KeyboardDevice:
 
             with HidHandle.open_control(info["ctrl_path"]) as ctrl, HidHandle.open_tft(info["tft_path"]) as tft:
                 self._prepare_tft_slot(ctrl, slot)
+                time.sleep(0.060)
 
                 # Transaction 3: open TFT upload (04 72) and stream 4096-byte chunks on 0xFF68.
                 tft.flush_queue()
@@ -730,10 +726,11 @@ class KeyboardDevice:
                         if progress_cb:
                             progress_cb(i + 1, total_chunks)
                     self._commit(ctrl)
+                    time.sleep(0.060)
+                    self._finish(ctrl, 0)
                     ok = True
                     self._log("Загрузка на экран завершена")
                 finally:
-                    # Verified in DeviceDriver.exe: do NOT send FINISH (04 F0) after successful TFT COMMIT.
                     if not ok:
                         self._finish(ctrl, 0)
 
