@@ -6,7 +6,7 @@
 
 Готовый автономный файл `FgDpControl.exe` (установка не требуется):
 
-**[Скачать последний релиз](https://github.com/fggoddessapps/FgDpControl/releases/latest)**
+**[Скачать последний релиз](https://github.com/frigapps/FgDpControl/releases/latest)**
 
 > **Примечание о Windows SmartScreen:** `.exe` не имеет платной цифровой подписи, поэтому при первом запуске Windows может показать предупреждение. Нажмите **«Подробнее» → «Выполнить в любом случае»**.
 
